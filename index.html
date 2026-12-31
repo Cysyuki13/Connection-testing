@@ -107,6 +107,15 @@
       display: grid; justify-items: center; gap: 12px; padding: 18px;
       border: 1px dashed var(--line); border-radius: 20px; background: rgba(7,17,31,.55);
     }
+    .room-input-box { width: 100%; margin-top: 14px; }
+    .room-input-box label { display: block; color: var(--muted); font-size: 14px; font-weight: 800; margin-bottom: 8px; }
+    .room-input-row { display: flex; gap: 10px; }
+    .room-input-row input {
+      flex: 1; min-width: 0; text-transform: uppercase; letter-spacing: .14em; font-weight: 900;
+      color: var(--text); background: #081321; border: 1px solid var(--line); border-radius: 14px;
+      padding: 12px 14px; outline: none;
+    }
+    .room-input-row input:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(53,211,153,.14); }
     .qr-frame {
       width: 236px; height: 236px; border-radius: 18px; background: white;
       display: grid; place-items: center; overflow: hidden;
@@ -203,6 +212,14 @@
                 <button id="copyRoomBtn" class="btn ghost small" type="button">📋 Copy code</button>
               </div>
             </div>
+
+            <div class="room-input-box">
+              <label for="roomInput">🔑 Enter the code from the other device</label>
+              <div class="room-input-row">
+                <input id="roomInput" type="text" maxlength="9" placeholder="ABC-123" autocomplete="off" />
+                <button id="applyRoomBtn" class="btn green small" type="button">✅ Use code</button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -275,24 +292,27 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="qrcode.min.js"></script>
+  <script src="qrcode-generator.js"></script>
   <script>
     function drawQrCode(canvas, text) {
-      const wrap = canvas.parentElement;
-      wrap.querySelectorAll("canvas, img").forEach(el => el.remove());
-      new QRCode(wrap, {
-        text,
-        width: 220,
-        height: 220,
-        colorDark: "#000000",
-        colorLight: "#ffffff",
-        correctLevel: QRCode.CorrectLevel.M
-      });
-      const generated = wrap.querySelector("canvas, img");
-      if (generated) {
-        generated.id = "qrCanvas";
-        generated.style.width = "220px";
-        generated.style.height = "220px";
+      const qr = qrcode(0, "M");
+      qr.addData(text);
+      qr.make();
+      const count = qr.getModuleCount();
+      const margin = 4;
+      const size = 220;
+      const cell = Math.floor(size / (count + margin * 2));
+      canvas.width = canvas.height = cell * (count + margin * 2);
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#000000";
+      for (let row = 0; row < count; row++) {
+        for (let col = 0; col < count; col++) {
+          if (qr.isDark(row, col)) {
+            ctx.fillRect((col + margin) * cell, (row + margin) * cell, cell, cell);
+          }
+        }
       }
     }
 
@@ -301,6 +321,7 @@
       statusDot: $("statusDot"), statusText: $("statusText"), roomLabel: $("roomLabel"),
       hostBtn: $("hostBtn"), viewerBtn: $("viewerBtn"), iceServers: $("iceServers"),
       qrCanvas: $("qrCanvas"), roomCode: $("roomCode"), copyRoomBtn: $("copyRoomBtn"),
+      roomInput: $("roomInput"), applyRoomBtn: $("applyRoomBtn"),
       localSignal: $("localSignal"), copyLocalBtn: $("copyLocalBtn"), downloadLocalBtn: $("downloadLocalBtn"),
       remoteSignal: $("remoteSignal"), sendRemoteBtn: $("sendRemoteBtn"), clearSignalBtn: $("clearSignalBtn"),
       startShareBtn: $("startShareBtn"), stopShareBtn: $("stopShareBtn"), hangupBtn: $("hangupBtn"),
@@ -440,6 +461,18 @@
       catch (err) { toast("QR could not be created. Copy the code instead."); }
     }
 
+    function normalizeRoomCode(value) {
+      return value.trim().toUpperCase().replace(/\s+/g, "").replace(/[^A-Z0-9-]/g, "");
+    }
+
+    function setRoomCode(code, updateInput = true) {
+      state.room = normalizeRoomCode(code) || randomRoomCode();
+      els.roomLabel.textContent = state.room;
+      els.roomCode.textContent = state.room;
+      if (updateInput) els.roomInput.value = state.room;
+      renderRoomQr();
+    }
+
     function chooseRole(role) {
       state.role = role;
       state.isHost = role === "host";
@@ -449,10 +482,7 @@
       els.stopShareBtn.disabled = true;
       closePeer(false);
       state.pc = createPeerConnection();
-      state.room = randomRoomCode();
-      els.roomLabel.textContent = state.room;
-      els.roomCode.textContent = state.room;
-      renderRoomQr();
+      setRoomCode(randomRoomCode());
       els.localSignal.value = "";
       els.remoteSignal.value = "";
       setStatus(state.isHost ? "Ready to share" : "Ready to watch", "wait");
@@ -509,6 +539,15 @@
     els.stopShareBtn.addEventListener("click", stopScreenShare);
     els.hangupBtn.addEventListener("click", () => closePeer());
     els.copyRoomBtn.addEventListener("click", () => copyText(state.room, "Room code copied."));
+    els.applyRoomBtn.addEventListener("click", () => {
+      const code = normalizeRoomCode(els.roomInput.value);
+      if (!code) return toast("Enter a room code first.");
+      setRoomCode(code);
+      toast(`Room ${code} selected.`);
+    });
+    els.roomInput.addEventListener("keydown", event => {
+      if (event.key === "Enter") els.applyRoomBtn.click();
+    });
     els.copyLocalBtn.addEventListener("click", () => copyText(els.localSignal.value, "Message copied."));
     els.downloadLocalBtn.addEventListener("click", () => {
       if (!els.localSignal.value) return toast("Nothing to save yet.");
@@ -532,10 +571,7 @@
     });
 
     startStats();
-    state.room = randomRoomCode();
-    els.roomLabel.textContent = state.room;
-    els.roomCode.textContent = state.room;
-    renderRoomQr();
+    setRoomCode(randomRoomCode());
   </script>
 <div data-html-page-server-download-watermark="true" aria-label="Doubao AI" style="position:fixed!important;right:12px!important;bottom:12px!important;z-index:2147483647!important;pointer-events:none!important;user-select:none!important;display:block!important;margin:0!important;padding:0!important;line-height:0!important;"><svg width="60" height="14" viewBox="0 0 60 14" fill="none" xmlns="http://www.w3.org/2000/svg">
 <mask id="path-1-outside-1_266_2481" maskUnits="userSpaceOnUse" x="-0.700195" y="-0.630371" width="61" height="15" fill="black">
